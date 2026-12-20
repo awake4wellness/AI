@@ -36,6 +36,9 @@ function fmtFecha(f) {
   if (!f) return "—";
   return new Date(f).toLocaleString("es", { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
 }
+function Volver({ onClick, label = "← Volver al menú" }) {
+  return <button onClick={onClick} style={{ ...btnGhost, marginBottom: 16 }}>← Volver al menú</button>;
+}
 function Brand({ sub }) {
   return (
     <div style={{ textAlign: "center", marginBottom: 24 }}>
@@ -87,6 +90,7 @@ function Portal({ tok }) {
   const activas = (d?.citas || []).filter(c => c.estado !== "cancelada" && new Date(c.fecha) >= new Date(Date.now() - 86400000));
   return (
     <Shell>
+      <Volver onClick={() => { window.location.href = "/"; }} />
       <Brand sub="Portal del paciente" />
       {d === undefined && <p style={{ color: C.muted, textAlign: "center" }}>Cargando…</p>}
       {d === null && <div style={{ ...card, textAlign: "center", color: C.muted }}>Este enlace no es válido. Pide uno nuevo a Awake4Wellness.</div>}
@@ -291,7 +295,7 @@ function Panel({ user, onSignOut }) {
           <div style={{ fontSize: 22, fontWeight: 900, color: C.text }}>Panel clínico</div>
           <div style={{ fontSize: 13, color: C.muted }}>{user?.email} · awake4.app</div>
         </div>
-        <button style={btnGhost} onClick={onSignOut}>Salir</button>
+        <div style={{display:"flex",gap:8}}><button style={btnGhost} onClick={() => { setTab("pacientes"); setSel(null); setEnvioId(null); setAcceso(""); window.scrollTo({top:0,behavior:"smooth"}); }}>← Volver al menú</button><button style={btnGhost} onClick={onSignOut}>Salir</button></div>
       </div>
       <div style={{ display: "flex", gap: 8, marginBottom: 20 }}>
         {[["pacientes", `Pacientes (${patients.length})`], ["agenda", `Agenda (${proximas.length})`]].map(([id, label]) => (
@@ -349,6 +353,7 @@ function Panel({ user, onSignOut }) {
                       </div>
                     </div>
                   )}
+                  <button style={btnGhost} onClick={() => { setSel(null); setEnvioId(null); setAcceso(""); }}>← Volver al menú</button>
                   <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                     <button style={btn} onClick={() => darAcceso(p)}>Dar acceso al portal</button>
                     {acceso && <button style={btnGhost} onClick={() => navigator.clipboard.writeText(acceso)}>Copiar enlace</button>}
@@ -374,6 +379,7 @@ function Panel({ user, onSignOut }) {
 
       {tab === "agenda" && (
         <div style={card}>
+          <Volver onClick={() => setTab("pacientes")} />
           <h3 style={{ margin: "0 0 8px", color: C.text }}>Próximas citas</h3>
           {proximas.length === 0 && <p style={{ color: C.muted }}>No hay citas programadas. Agenda desde la ficha del paciente.</p>}
           {proximas.map(c => (
