@@ -404,10 +404,16 @@ function Panel({ user, onSignOut }) {
                   )}
                   <button style={btnGhost} onClick={() => { setSel(null); setEnvioId(null); setAcceso(""); }}>← Volver al menú</button>
                   <div style={{ display: "grid", gap: 10, background: C.panel2, border: `1px solid ${C.border}`, borderRadius: 12, padding: 14 }}>
-                    <div style={{ color: C.text, fontWeight: 800, fontSize: 16 }}>Historia clínica</div>
-                    {p.caso ? <div style={{ color: C.text, fontSize: 14, lineHeight: 1.6, whiteSpace: "pre-wrap" }}>{p.caso}</div> : <div style={{ color: C.muted, fontSize: 14 }}>Sin historia registrada todavía. Escríbela abajo y guarda.</div>}
-                    <textarea style={{ ...input, marginBottom: 0, minHeight: 140, resize: "vertical" }} placeholder="Escribe o edita la historia clínica…" value={histDraft} onChange={e => setHistDraft(e.target.value)} />
-                    <button style={btn} onClick={() => guardarHistoria(p)}>Guardar historia clínica</button>
+                    <div style={{ color: C.text, fontWeight: 800, fontSize: 16 }}>Historia clínica completa{p.caso ? ` (${p.caso.length.toLocaleString("es")} caracteres)` : ""}</div>
+                    {p.caso ? <div style={{ color: C.text, fontSize: 14, lineHeight: 1.65, whiteSpace: "pre-wrap", overflowWrap: "anywhere", wordBreak: "break-word", maxHeight: "72vh", overflowY: "auto", overflowX: "hidden", background: C.bg, border: `1px solid ${C.border}`, borderRadius: 10, padding: 14, WebkitOverflowScrolling: "touch" }}>{p.caso}</div> : <div style={{ color: C.muted, fontSize: 14 }}>Sin historia registrada todavía. Escríbela abajo y guarda.</div>}
+                    <div style={{ color: C.muted, fontSize: 13 }}>Desliza dentro del cuadro para leerla completa, hasta el final.</div>
+                    <details>
+                      <summary style={{ color: C.teal, fontWeight: 800, cursor: "pointer", padding: "8px 0" }}>Editar historia clínica</summary>
+                      <div style={{ display: "grid", gap: 10, marginTop: 8 }}>
+                        <textarea style={{ ...input, marginBottom: 0, minHeight: 220, resize: "vertical" }} placeholder="Escribe o edita la historia clínica…" value={histDraft} onChange={e => setHistDraft(e.target.value)} />
+                        <button style={btn} onClick={() => guardarHistoria(p)}>Guardar historia clínica</button>
+                      </div>
+                    </details>
                   </div>
                   <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                     <button style={btn} onClick={() => darAcceso(p)}>Dar acceso al portal</button>
