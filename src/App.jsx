@@ -218,6 +218,10 @@ function Panel({ user, onSignOut }) {
   const [emailDraft, setEmailDraft] = useState("");
   const [aviso, setAviso] = useState("");
   const [histDraft, setHistDraft] = useState("");
+  const [verClave, setVerClave] = useState(false);
+  const [claveNueva, setClaveNueva] = useState("");
+  const [claveNueva2, setClaveNueva2] = useState("");
+  const [claveBusy, setClaveBusy] = useState(false);
 
   const [cargando, setCargando] = useState(true);
   async function cargar() {
@@ -288,6 +292,17 @@ function Panel({ user, onSignOut }) {
     const actualizado = { ...p, caso: histDraft };
     setPatients(prev => prev.map(x => x.id === p.id ? actualizado : x)); setSel(actualizado); setAviso("Historia clínica guardada.");
   }
+  async function cambiarClave() {
+    if (claveNueva.length < 8) { setErr("La contraseña debe tener al menos 8 caracteres."); return; }
+    if (claveNueva !== claveNueva2) { setErr("Las contraseñas no coinciden."); return; }
+    if (/^(.)\1+$/.test(claveNueva) || claveNueva === "12345678") { setErr("Elige una contraseña menos fácil de adivinar."); return; }
+    setClaveBusy(true); setErr(""); setAviso("");
+    const { error } = await api("/auth/v1/user", { method: "PUT", body: JSON.stringify({ password: claveNueva }) });
+    setClaveBusy(false);
+    if (error) { setErr("No se pudo cambiar la contraseña: " + error + ". Sal y entra otra vez e inténtalo."); return; }
+    setClaveNueva(""); setClaveNueva2(""); setVerClave(false);
+    setAviso("Contraseña cambiada. Úsala la próxima vez que entres.");
+  }
   const mensajeAcceso = (p, link) => `Hola ${p.nombre}, este es tu acceso a Awake4Wellness: ${link} — entra y cuadra tu cita.`;
   async function agendar(p) {
     if (!citaFecha) { setErr("Elige fecha y hora de la cita."); return; }
@@ -316,13 +331,25 @@ function Panel({ user, onSignOut }) {
           <div style={{ fontSize: 22, fontWeight: 900, color: C.text }}>Panel clínico</div>
           <div style={{ fontSize: 13, color: C.muted }}>{user?.email} · awake4.app</div>
         </div>
-        <div style={{display:"flex",gap:8}}><button style={btnGhost} onClick={() => { setTab("pacientes"); setSel(null); setEnvioId(null); setAcceso(""); window.scrollTo({top:0,behavior:"smooth"}); }}>← Volver al menú</button><button style={btnGhost} onClick={onSignOut}>Salir</button></div>
+        <div style={{display:"flex",gap:8}}><button style={btnGhost} onClick={() => { setTab("pacientes"); setSel(null); setEnvioId(null); setAcceso(""); window.scrollTo({top:0,behavior:"smooth"}); }}>← Volver al menú</button><button style={btnGhost} onClick={() => { setVerClave(!verClave); setErr(""); }}>Cambiar mi contraseña</button><button style={btnGhost} onClick={onSignOut}>Salir</button></div>
       </div>
       <div style={{ display: "flex", gap: 8, marginBottom: 20 }}>
         {[["pacientes", `Pacientes (${patients.length})`], ["agenda", `Agenda (${proximas.length})`]].map(([id, label]) => (
           <button key={id} onClick={() => setTab(id)} style={{ padding: "11px 20px", borderRadius: 10, border: "none", cursor: "pointer", fontWeight: 800, fontSize: 15, background: tab === id ? C.teal : C.panel2, color: tab === id ? C.tealDark : C.muted }}>{label}</button>
         ))}
       </div>
+      {verClave && (
+        <div style={{ ...card, marginBottom: 16 }}>
+          <h3 style={{ margin: "0 0 6px", color: C.text }}>Cambiar mi contraseña</h3>
+          <div style={{ fontSize: 13, color: C.muted, marginBottom: 14 }}>Escribe tu contraseña nueva. Mínimo 8 caracteres, que no sea fácil de adivinar.</div>
+          <input style={input} type="password" value={claveNueva} onChange={e => setClaveNueva(e.target.value)} placeholder="Nueva contraseña (mínimo 8)" autoComplete="new-password" />
+          <input style={input} type="password" value={claveNueva2} onChange={e => setClaveNueva2(e.target.value)} placeholder="Repite la contraseña" autoComplete="new-password" onKeyDown={e => e.key === "Enter" && cambiarClave()} />
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <button style={btn} onClick={cambiarClave} disabled={claveBusy}>{claveBusy ? "Guardando…" : "Guardar contraseña nueva"}</button>
+            <button style={btnGhost} onClick={() => { setVerClave(false); setClaveNueva(""); setClaveNueva2(""); }}>Cancelar</button>
+          </div>
+        </div>
+      )}
       {err && <div style={{ ...card, color: C.danger, marginBottom: 16, padding: 14 }}>{err}</div>}
       {aviso && <div style={{ ...card, color: C.teal, marginBottom: 16, padding: 14 }}>{aviso}</div>}
 
