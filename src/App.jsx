@@ -93,8 +93,19 @@ function Login({ onLogin }) {
   const [pass, setPass] = useState("");
   const [codigo, setCodigo] = useState("");
   const [err, setErr] = useState("");
+  const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState(false);
 
+  async function pedirContrasena() {
+    if (!email.trim()) { setErr("Escribe tu correo primero."); return; }
+    setBusy(true); setErr(""); setMsg("");
+    const { ok, error } = await api("/auth/v1/recover?redirect_to=https://awake4.app", {
+      method: "POST", body: JSON.stringify({ email: email.trim() }),
+    });
+    setBusy(false);
+    if (!ok) { setErr(error && /rate/i.test(error) ? "Límite de correos alcanzado. Espera una hora e inténtalo otra vez." : (error || "No se pudo enviar el correo.")); return; }
+    setMsg("Te enviamos un correo a " + email.trim() + ". Ábrelo y toca el enlace para crear tu contraseña.");
+  }
   async function entrarMedico() {
     setBusy(true); setErr("");
     const { data, error } = await api("/auth/v1/token?grant_type=password", {
@@ -123,7 +134,9 @@ function Login({ onLogin }) {
             <input style={input} type="email" value={email} onChange={e => setEmail(e.target.value)} placeholder="Correo" autoComplete="username" />
             <input style={input} type="password" value={pass} onChange={e => setPass(e.target.value)} placeholder="Contraseña" autoComplete="current-password" onKeyDown={e => e.key === "Enter" && entrarMedico()} />
             {err && <p style={{ color: C.danger, fontSize: 14 }}>{err}</p>}
-            <button style={{ ...btn, width: "100%" }} onClick={entrarMedico} disabled={busy}>{busy ? "Entrando…" : "Entrar"}</button>
+            {msg && <p style={{ color: C.teal, fontSize: 14 }}>{msg}</p>}
+            <button style={{ ...btn, width: "100%" }} onClick={entrarMedico} disabled={busy}>{busy ? "Un momento…" : "Entrar"}</button>
+            <button style={{ background: "none", border: "none", color: C.teal, cursor: "pointer", fontWeight: 700, fontSize: 14, marginTop: 14, width: "100%" }} onClick={pedirContrasena} disabled={busy}>Olvidé / crear mi contraseña</button>
           </>
         ) : (
           <>
@@ -278,10 +291,50 @@ function Panel({ user, onSignOut }) {
   );
 }
 
+
+// ── Fijar nueva contraseña (enlace del correo, type=recovery) ──
+function NuevaContrasena({ accessToken, onDone }) {
+  const [pass, setPass] = useState("");
+  const [pass2, setPass2] = useState("");
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  async function guardar() {
+    if (pass.length < 8) { setErr("La contraseña debe tener al menos 8 caracteres."); return; }
+    if (pass !== pass2) { setErr("Las contraseñas no coinciden."); return; }
+    setBusy(true); setErr("");
+    const r = await fetch(`${SUPABASE_URL}/auth/v1/user`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", apikey: SUPABASE_KEY, Authorization: `Bearer ${accessToken}` },
+      body: JSON.stringify({ password: pass }),
+    });
+    const d = await r.json().catch(() => null);
+    setBusy(false);
+    if (!r.ok) { setErr(d?.message || d?.msg || "El enlace venció. Pide uno nuevo en «Olvidé / crear mi contraseña»."); return; }
+    localStorage.setItem("a4w_token", accessToken);
+    localStorage.setItem("a4w_user", JSON.stringify(d));
+    window.history.replaceState(null, "", "/");
+    onDone(d);
+  }
+  return (
+    <Shell>
+      <Brand sub="Crea tu contraseña" />
+      <div style={card}>
+        <input style={input} type="password" value={pass} onChange={e => setPass(e.target.value)} placeholder="Nueva contraseña (mínimo 8)" autoComplete="new-password" />
+        <input style={input} type="password" value={pass2} onChange={e => setPass2(e.target.value)} placeholder="Repite la contraseña" autoComplete="new-password" onKeyDown={e => e.key === "Enter" && guardar()} />
+        {err && <p style={{ color: C.danger, fontSize: 14 }}>{err}</p>}
+        <button style={{ ...btn, width: "100%" }} onClick={guardar} disabled={busy}>{busy ? "Guardando…" : "Guardar contraseña y entrar"}</button>
+      </div>
+    </Shell>
+  );
+}
+
 export default function App() {
   const tok = (window.location.pathname.match(/^\/p\/([^/?#]+)/) || [])[1];
   const [user, setUser] = useState(() => { try { return token() ? JSON.parse(localStorage.getItem("a4w_user")) : null; } catch { return null; } });
+  const hash = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+  const [recoveryToken, setRecoveryToken] = useState(hash.get("type") === "recovery" ? hash.get("access_token") : null);
   if (tok) return <Portal tok={tok} />;
+  if (recoveryToken) return <NuevaContrasena accessToken={recoveryToken} onDone={u => { setRecoveryToken(null); setUser(u); }} />;
   if (!user) return <Login onLogin={setUser} />;
   return <Panel user={user} onSignOut={() => { localStorage.removeItem("a4w_token"); localStorage.removeItem("a4w_user"); setUser(null); }} />;
 }
