@@ -209,6 +209,10 @@ function Panel({ user, onSignOut }) {
   const [citaFecha, setCitaFecha] = useState("");
   const [acceso, setAcceso] = useState("");
   const [buscar, setBuscar] = useState("");
+  const [envioId, setEnvioId] = useState(null);
+  const [telDraft, setTelDraft] = useState("");
+  const [emailDraft, setEmailDraft] = useState("");
+  const [aviso, setAviso] = useState("");
 
   async function cargar() {
     const [p, c] = await Promise.all([
@@ -227,16 +231,39 @@ function Panel({ user, onSignOut }) {
     setErr(""); setForm({ nombre: "", apellido: "", telefono: "", email: "", condicion_principal: "" });
     if (data?.[0]) { setPatients(prev => [data[0], ...prev]); setSel(data[0]); }
   }
-  async function darAcceso(p) {
+  async function asegurarAcceso(p) {
     let t = p.portal_token;
     if (!t) {
       t = (crypto.randomUUID() + crypto.randomUUID()).replace(/-/g, "");
       const { error } = await rest.update("patients", p.id, { portal_token: t });
-      if (error) { setErr("No se pudo generar el acceso: " + error); return; }
+      if (error) { setErr("No se pudo generar el acceso: " + error); return ""; }
       p.portal_token = t;
+      setPatients(prev => prev.map(x => x.id === p.id ? { ...x, portal_token: t } : x));
     }
-    setAcceso(`${window.location.origin}/p/${t}`);
+    const link = `${window.location.origin}/p/${t}`;
+    setAcceso(link);
+    return link;
   }
+  async function darAcceso(p) { await asegurarAcceso(p); }
+  async function abrirEnvio(p) {
+    setEnvioId(envioId === p.id ? null : p.id);
+    setSel(p); setAviso(""); setErr("");
+    setTelDraft(p.telefono || ""); setEmailDraft(p.email || "");
+    await asegurarAcceso(p);
+  }
+  async function guardarContacto(p) {
+    const cambios = {};
+    if (telDraft.trim() && telDraft.trim() !== (p.telefono || "")) cambios.telefono = telDraft.trim();
+    if (emailDraft.trim() && emailDraft.trim() !== (p.email || "")) cambios.email = emailDraft.trim();
+    if (!Object.keys(cambios).length) return p;
+    const { error } = await rest.update("patients", p.id, cambios);
+    if (error) { setErr("No se pudo guardar el contacto: " + error); return null; }
+    const actualizado = { ...p, ...cambios };
+    setPatients(prev => prev.map(x => x.id === p.id ? actualizado : x));
+    setSel(actualizado); setAviso("Contacto guardado.");
+    return actualizado;
+  }
+  const mensajeAcceso = (p, link) => `Hola ${p.nombre}, este es tu acceso a Awake4Wellness: ${link} — entra y cuadra tu cita.`;
   async function agendar(p) {
     if (!citaFecha) { setErr("Elige fecha y hora de la cita."); return; }
     const { data, error } = await rest.insert("citas", { paciente_id: p.id, fecha: new Date(citaFecha).toISOString(), tipo: "sesion", estado: "confirmada", origen: "interno" });
@@ -252,7 +279,9 @@ function Panel({ user, onSignOut }) {
   const nombreDe = id => { const p = patients.find(x => x.id === id); return p ? `${p.nombre} ${p.apellido || ""}`.trim() : "Paciente"; };
   const filtrados = patients.filter(p => `${p.nombre} ${p.apellido || ""}`.toLowerCase().includes(buscar.toLowerCase()));
   const proximas = citas.filter(c => c.estado !== "cancelada" && new Date(c.fecha) >= new Date(Date.now() - 86400000));
-  const wa = p => `https://wa.me/${(p.telefono || "").replace(/\D/g, "")}?text=${encodeURIComponent(`Hola ${p.nombre}, este es tu acceso a Awake4Wellness: ${acceso}`)}`;
+  const wa = (p, tel, link) => `https://wa.me/${(tel || p.telefono || "").replace(/\D/g, "")}?text=${encodeURIComponent(mensajeAcceso(p, link || acceso))}`;
+  const sms = (p, tel, link) => `sms:${(tel || p.telefono || "").replace(/[^+\d]/g, "")}?&body=${encodeURIComponent(mensajeAcceso(p, link || acceso))}`;
+  const correo = (p, mail, link) => `mailto:${mail || p.email || ""}?subject=${encodeURIComponent("Tu acceso a Awake4Wellness")}&body=${encodeURIComponent(mensajeAcceso(p, link || acceso))}`;
 
   return (
     <Shell wide>
@@ -270,6 +299,7 @@ function Panel({ user, onSignOut }) {
         ))}
       </div>
       {err && <div style={{ ...card, color: C.danger, marginBottom: 16, padding: 14 }}>{err}</div>}
+      {aviso && <div style={{ ...card, color: C.teal, marginBottom: 16, padding: 14 }}>{aviso}</div>}
 
       {tab === "pacientes" && (
         <div style={{ display: "grid", gap: 16 }}>
@@ -294,12 +324,31 @@ function Panel({ user, onSignOut }) {
                   <div style={{ fontSize: 17, fontWeight: 800, color: C.text }}>{p.nombre} {p.apellido}</div>
                   <div style={{ color: C.muted, fontSize: 14 }}>{[p.telefono, p.email, p.condicion_principal].filter(Boolean).join(" · ")}</div>
                 </div>
-                <div style={{ display: "flex", gap: 8 }}>
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                  <button style={btn} onClick={() => abrirEnvio(p)}>Enviar acceso al paciente</button>
                   <button style={btnGhost} onClick={() => { setSel(sel?.id === p.id ? null : p); setAcceso(""); }}>Acceso y cita</button>
                 </div>
               </div>
               {sel?.id === p.id && (
                 <div style={{ marginTop: 16, borderTop: `1px solid ${C.border}`, paddingTop: 16, display: "grid", gap: 12 }}>
+                  {envioId === p.id && (
+                    <div style={{ display: "grid", gap: 10, background: C.panel2, border: `1px solid ${C.border}`, borderRadius: 12, padding: 14 }}>
+                      <div style={{ color: C.text, fontWeight: 800 }}>Enviar acceso directo a {p.nombre}</div>
+                      {!p.telefono && <div style={{ color: C.warning, fontSize: 14 }}>Falta el teléfono: escríbelo aquí y se guarda en su ficha.</div>}
+                      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+                        <input style={{ ...input, marginBottom: 0 }} placeholder="Teléfono (WhatsApp / SMS)" value={telDraft} onChange={e => setTelDraft(e.target.value)} />
+                        <input style={{ ...input, marginBottom: 0 }} placeholder="Correo" value={emailDraft} onChange={e => setEmailDraft(e.target.value)} />
+                      </div>
+                      <button style={btnGhost} onClick={() => guardarContacto(p)}>Guardar teléfono / correo</button>
+                      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                        <a href={acceso && (telDraft || p.telefono) ? wa(p, telDraft, acceso) : undefined} target="_blank" rel="noreferrer" onClick={async e => { if (!acceso) { e.preventDefault(); await asegurarAcceso(p); } else await guardarContacto(p); }} style={{ ...btn, textDecoration: "none", opacity: (telDraft || p.telefono) ? 1 : .5, pointerEvents: (telDraft || p.telefono) ? "auto" : "none" }}>WhatsApp</a>
+                        <a href={acceso && (telDraft || p.telefono) ? sms(p, telDraft, acceso) : undefined} onClick={async () => { await guardarContacto(p); }} style={{ ...btnGhost, textDecoration: "none", opacity: (telDraft || p.telefono) ? 1 : .5, pointerEvents: (telDraft || p.telefono) ? "auto" : "none" }}>SMS</a>
+                        <a href={acceso && (emailDraft || p.email) ? correo(p, emailDraft, acceso) : undefined} onClick={async () => { await guardarContacto(p); }} style={{ ...btnGhost, textDecoration: "none", opacity: (emailDraft || p.email) ? 1 : .5, pointerEvents: (emailDraft || p.email) ? "auto" : "none" }}>Correo</a>
+                        <button style={btnGhost} onClick={async () => { const link = acceso || await asegurarAcceso(p); if (link) { await navigator.clipboard.writeText(link); setAviso("Enlace copiado."); } }}>Copiar enlace</button>
+                        {navigator.share && <button style={btnGhost} onClick={async () => { const link = acceso || await asegurarAcceso(p); if (link) navigator.share({ title: "Awake4Wellness", text: mensajeAcceso(p, link), url: link }).catch(() => {}); }}>Compartir</button>}
+                      </div>
+                    </div>
+                  )}
                   <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                     <button style={btn} onClick={() => darAcceso(p)}>Dar acceso al portal</button>
                     {acceso && <button style={btnGhost} onClick={() => navigator.clipboard.writeText(acceso)}>Copiar enlace</button>}
