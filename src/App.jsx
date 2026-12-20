@@ -23,7 +23,9 @@ async function api(path, opts = {}) {
     headers: { "Content-Type": "application/json", apikey: SUPABASE_KEY, Authorization: `Bearer ${token() || SUPABASE_KEY}`, ...(opts.headers || {}) },
   });
   const d = await r.json().catch(() => null);
-  return { ok: r.ok, data: d, error: r.ok ? null : (d?.message || d?.error_description || d?.error || "Error de conexión") };
+  const raw = d?.msg || d?.message || d?.error_description || d?.error || "";
+  const error = r.ok ? null : (/invalid login credentials/i.test(raw) ? "Correo o contraseña incorrectos" : /email not confirmed/i.test(raw) ? "Confirma tu correo primero" : raw || "Error de conexión");
+  return { ok: r.ok, data: d, error };
 }
 const rest = {
   list: (t, q = "select=*") => api(`/rest/v1/${t}?${q}`),
