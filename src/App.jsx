@@ -217,6 +217,7 @@ function Panel({ user, onSignOut }) {
   const [telDraft, setTelDraft] = useState("");
   const [emailDraft, setEmailDraft] = useState("");
   const [aviso, setAviso] = useState("");
+  const [histDraft, setHistDraft] = useState("");
 
   const [cargando, setCargando] = useState(true);
   async function cargar() {
@@ -266,7 +267,7 @@ function Panel({ user, onSignOut }) {
   async function abrirEnvio(p) {
     setEnvioId(envioId === p.id ? null : p.id);
     setSel(p); setAviso(""); setErr("");
-    setTelDraft(p.telefono || ""); setEmailDraft(p.email || "");
+    setTelDraft(p.telefono || ""); setEmailDraft(p.email || ""); setHistDraft(p.caso || "");
     await asegurarAcceso(p);
   }
   async function guardarContacto(p) {
@@ -280,6 +281,12 @@ function Panel({ user, onSignOut }) {
     setPatients(prev => prev.map(x => x.id === p.id ? actualizado : x));
     setSel(actualizado); setAviso("Contacto guardado.");
     return actualizado;
+  }
+  async function guardarHistoria(p) {
+    const { error } = await rest.update("patients", p.id, { caso: histDraft });
+    if (error) { setErr("No se pudo guardar la historia: " + error); return; }
+    const actualizado = { ...p, caso: histDraft };
+    setPatients(prev => prev.map(x => x.id === p.id ? actualizado : x)); setSel(actualizado); setAviso("Historia clínica guardada.");
   }
   const mensajeAcceso = (p, link) => `Hola ${p.nombre}, este es tu acceso a Awake4Wellness: ${link} — entra y cuadra tu cita.`;
   async function agendar(p) {
@@ -345,7 +352,7 @@ function Panel({ user, onSignOut }) {
                 </div>
                 <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                   <button style={btn} onClick={() => abrirEnvio(p)}>Enviar acceso al paciente</button>
-                  <button style={btnGhost} onClick={() => { setSel(sel?.id === p.id ? null : p); setAcceso(""); }}>Acceso y cita</button>
+                  <button style={btnGhost} onClick={() => { setSel(sel?.id === p.id ? null : p); setAcceso(""); setHistDraft(p.caso || ""); }}>Ver historia / Acceso y cita</button>
                 </div>
               </div>
               {sel?.id === p.id && (
@@ -369,6 +376,12 @@ function Panel({ user, onSignOut }) {
                     </div>
                   )}
                   <button style={btnGhost} onClick={() => { setSel(null); setEnvioId(null); setAcceso(""); }}>← Volver al menú</button>
+                  <div style={{ display: "grid", gap: 10, background: C.panel2, border: `1px solid ${C.border}`, borderRadius: 12, padding: 14 }}>
+                    <div style={{ color: C.text, fontWeight: 800, fontSize: 16 }}>Historia clínica</div>
+                    {p.caso ? <div style={{ color: C.text, fontSize: 14, lineHeight: 1.6, whiteSpace: "pre-wrap" }}>{p.caso}</div> : <div style={{ color: C.muted, fontSize: 14 }}>Sin historia registrada todavía. Escríbela abajo y guarda.</div>}
+                    <textarea style={{ ...input, marginBottom: 0, minHeight: 140, resize: "vertical" }} placeholder="Escribe o edita la historia clínica…" value={histDraft} onChange={e => setHistDraft(e.target.value)} />
+                    <button style={btn} onClick={() => guardarHistoria(p)}>Guardar historia clínica</button>
+                  </div>
                   <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                     <button style={btn} onClick={() => darAcceso(p)}>Dar acceso al portal</button>
                     {acceso && <button style={btnGhost} onClick={() => navigator.clipboard.writeText(acceso)}>Copiar enlace</button>}
