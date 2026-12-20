@@ -49,10 +49,42 @@ function Brand({ sub }) {
 // ── Portal del paciente: awake4.app/p/<token> ──────────────────
 function Portal({ tok }) {
   const [d, setD] = useState(undefined);
-  useEffect(() => {
-    api("/rest/v1/rpc/portal_paciente", { method: "POST", body: JSON.stringify({ p_token: tok }) })
-      .then(({ data }) => setD(data || null));
-  }, [tok]);
+  const [fecha, setFecha] = useState("");
+  const [nota, setNota] = useState("");
+  const [err, setErr] = useState("");
+  const [msg, setMsg] = useState("");
+  const [busy, setBusy] = useState(false);
+  async function cargar() {
+    const { data } = await api("/rest/v1/rpc/portal_paciente", { method: "POST", body: JSON.stringify({ p_token: tok }) });
+    setD(data || null);
+  }
+  useEffect(() => { cargar(); }, [tok]);
+  async function agendar() {
+    if (!fecha) { setErr("Elige fecha y hora."); return; }
+    if (new Date(fecha) <= new Date()) { setErr("Elige una fecha futura."); return; }
+    setBusy(true); setErr(""); setMsg("");
+    const { ok, error } = await api("/rest/v1/rpc/portal_solicitar_cita", { method: "POST", body: JSON.stringify({ p_token: tok, p_fecha: new Date(fecha).toISOString(), p_nota: nota.trim() || "El paciente eligió este horario desde el portal" }) });
+    setBusy(false);
+    if (!ok) { setErr(error || "No se pudo agendar. Inténtalo otra vez."); return; }
+    setFecha(""); setNota(""); setMsg("Cita solicitada. Awake4Wellness te la confirma.");
+    cargar();
+  }
+  async function cancelar(c) {
+    if (!window.confirm("¿Cancelar esta cita?")) return;
+    setBusy(true); setErr(""); setMsg("");
+    const { ok, error } = await api("/rest/v1/rpc/portal_cancelar_cita", { method: "POST", body: JSON.stringify({ p_token: tok, p_cita_id: c.id }) });
+    setBusy(false);
+    if (!ok) { setErr(error || "No se pudo cancelar. Escríbenos por WhatsApp."); return; }
+    setMsg("Cita cancelada."); cargar();
+  }
+  async function confirmar(c) {
+    setBusy(true); setErr("");
+    const { ok, error } = await api("/rest/v1/rpc/portal_confirmar_cita", { method: "POST", body: JSON.stringify({ p_token: tok, p_cita_id: c.id }) });
+    setBusy(false);
+    if (!ok) { setErr(error || "No se pudo confirmar."); return; }
+    cargar();
+  }
+  const activas = (d?.citas || []).filter(c => c.estado !== "cancelada" && new Date(c.fecha) >= new Date(Date.now() - 86400000));
   return (
     <Shell>
       <Brand sub="Portal del paciente" />
@@ -61,16 +93,30 @@ function Portal({ tok }) {
       {d && (
         <div style={{ display: "grid", gap: 16 }}>
           <div style={card}>
-            <div style={{ fontSize: 20, fontWeight: 800, color: C.text }}>{d.paciente?.nombre} {d.paciente?.apellido}</div>
+            <div style={{ fontSize: 20, fontWeight: 800, color: C.text }}>Hola, {d.paciente?.nombre} {d.paciente?.apellido}</div>
             {d.paciente?.condicion_principal && <div style={{ color: C.muted, marginTop: 4 }}>{d.paciente.condicion_principal}</div>}
           </div>
           <div style={card}>
+            <h3 style={{ margin: "0 0 12px", color: C.text }}>Agendar mi cita</h3>
+            <input style={{ ...input, colorScheme: "dark" }} type="datetime-local" value={fecha} onChange={e => setFecha(e.target.value)} />
+            <input style={input} placeholder="Nota (opcional)" value={nota} onChange={e => setNota(e.target.value)} />
+            {err && <p style={{ color: C.danger, fontSize: 14 }}>{err}</p>}
+            {msg && <p style={{ color: C.teal, fontSize: 14 }}>{msg}</p>}
+            <button style={{ ...btn, width: "100%" }} onClick={agendar} disabled={busy}>{busy ? "Un momento…" : "Cuadrar mi cita"}</button>
+          </div>
+          <div style={card}>
             <h3 style={{ margin: "0 0 12px", color: C.text }}>Mis citas</h3>
-            {(d.citas || []).filter(c => c.estado !== "cancelada").length === 0
-              ? <p style={{ color: C.muted, margin: 0 }}>No tienes citas programadas.</p>
-              : d.citas.filter(c => c.estado !== "cancelada").map(c => (
-                <div key={c.id} style={{ display: "flex", justifyContent: "space-between", padding: "10px 0", borderTop: `1px solid ${C.border}`, color: C.text }}>
-                  <span>{fmtFecha(c.fecha)}</span><span style={{ color: C.teal, fontWeight: 700 }}>{c.estado}</span>
+            {activas.length === 0
+              ? <p style={{ color: C.muted, margin: 0 }}>No tienes citas programadas. Cuadra la tuya arriba.</p>
+              : activas.map(c => (
+                <div key={c.id} style={{ padding: "12px 0", borderTop: `1px solid ${C.border}`, color: C.text }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
+                    <span>{fmtFecha(c.fecha)}</span><span style={{ color: C.teal, fontWeight: 700 }}>{c.estado}</span>
+                  </div>
+                  <div style={{ display: "flex", gap: 14, marginTop: 8 }}>
+                    {c.estado !== "confirmada" && <button style={{ background: "none", border: "none", color: C.teal, cursor: "pointer", fontWeight: 700, padding: 0 }} onClick={() => confirmar(c)} disabled={busy}>Confirmar</button>}
+                    <button style={{ background: "none", border: "none", color: C.danger, cursor: "pointer", fontWeight: 700, padding: 0 }} onClick={() => cancelar(c)} disabled={busy}>Cancelar cita</button>
+                  </div>
                 </div>))}
           </div>
         </div>
