@@ -165,7 +165,7 @@ function Login({ onLogin }) {
     });
     setBusy(false);
     if (!data?.access_token) { setErr(error || "Correo o contraseña incorrectos."); return; }
-    localStorage.setItem("a4w_token", data.access_token);
+    localStorage.setItem("a4w_token", data.access_token); localStorage.setItem("a4w_refresh", data.refresh_token||"");
     localStorage.setItem("a4w_user", JSON.stringify(data.user));
     onLogin(data.user);
   }
@@ -218,12 +218,26 @@ function Panel({ user, onSignOut }) {
   const [emailDraft, setEmailDraft] = useState("");
   const [aviso, setAviso] = useState("");
 
+  const [cargando, setCargando] = useState(true);
   async function cargar() {
-    const [p, c] = await Promise.all([
+    setCargando(true);
+    let [p, c] = await Promise.all([
       rest.list("patients", "select=*&order=created_at.desc"),
       rest.list("citas", "select=*&order=fecha.asc"),
     ]);
-    if (p.error) setErr(p.error); else setPatients(Array.isArray(p.data) ? p.data : []);
+    if (p.error || (Array.isArray(p.data) && p.data.length === 0)) {
+      const rt = localStorage.getItem("a4w_refresh");
+      if (rt) {
+        const r = await api("/auth/v1/token?grant_type=refresh_token", { method: "POST", body: JSON.stringify({ refresh_token: rt }) });
+        if (r.data?.access_token) {
+          localStorage.setItem("a4w_token", r.data.access_token);
+          localStorage.setItem("a4w_refresh", r.data.refresh_token || rt);
+          [p, c] = await Promise.all([rest.list("patients", "select=*&order=created_at.desc"), rest.list("citas", "select=*&order=fecha.asc")]);
+        }
+      }
+    }
+    setCargando(false);
+    if (p.error) setErr("Sesión vencida. Sal y entra otra vez como Médico."); else setPatients(Array.isArray(p.data) ? p.data : []);
     if (!c.error) setCitas(Array.isArray(c.data) ? c.data : []);
   }
   useEffect(() => { cargar(); }, []);
@@ -320,7 +334,8 @@ function Panel({ user, onSignOut }) {
           </div>
 
           <input style={input} placeholder="Buscar paciente…" value={buscar} onChange={e => setBuscar(e.target.value)} />
-          {filtrados.length === 0 && <div style={{ ...card, color: C.muted, textAlign: "center" }}>Aún no hay pacientes. Agrega el primero arriba.</div>}
+          {cargando && <div style={{ ...card, color: C.muted, textAlign: "center" }}>Cargando pacientes…</div>}
+          {!cargando && filtrados.length === 0 && <div style={{ ...card, color: C.muted, textAlign: "center" }}>No se cargaron pacientes. <button style={btnGhost} onClick={cargar}>Reintentar</button></div>}
           {filtrados.map(p => (
             <div key={p.id} style={card}>
               <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 10 }}>
