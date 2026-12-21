@@ -202,9 +202,213 @@ function Login({ onLogin }) {
   );
 }
 
-// ── Panel médico: Pacientes + Agenda ───────────────────────────
+
+// ── Funciones restauradas (sin demo): ayudantes, videos y módulos ──
+async function askAlex(messages, system) {
+  const r = await fetch("/api/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ messages, system }) });
+  const d = await r.json().catch(() => null);
+  if (!r.ok) throw new Error(d?.error || "La IA no respondió");
+  return d?.text || "";
+}
+function Ayudantes({ patients }) {
+  const [msgs, setMsgs] = useState([{ role: "assistant", content: "Soy ALEX, tu ayudante clínico. Pregúntame por un caso, un estudio o cómo montar el contenido de hoy." }]);
+  const [texto, setTexto] = useState(""); const [busy, setBusy] = useState(false); const [pacId, setPacId] = useState("");
+  const [orden, setOrden] = useState(""); const [ordenes, setOrdenes] = useState([]); const [aviso, setAviso] = useState("");
+  async function cargarOrdenes() { const { data, error } = await rest.list("adri", "select=*&order=created_at.desc&limit=20"); if (!error && Array.isArray(data)) setOrdenes(data); }
+  useEffect(() => { cargarOrdenes(); }, []);
+  async function enviar() {
+    if (!texto.trim() || busy) return;
+    const pac = patients.find(p => p.id === pacId);
+    const ctx = pac ? ` Contexto del paciente seleccionado: ${pac.nombre} ${pac.apellido || ""}, motivo: ${pac.condicion_principal || "sin registrar"}.` : "";
+    const next = [...msgs, { role: "user", content: texto.trim() }];
+    setMsgs(next); setTexto(""); setBusy(true);
+    try {
+      const ans = await askAlex(next, "Eres ALEX, asistente clínico de Awake4Wellness (Javier Cuartas, Miami). Responde en español, directo y técnico, como pregunta cuando ayude. Di láser terapéutico sin especificar tipo, sin protocolo ni dosis. Regeneración: se está estudiando y se mide. Respuesta al láser 5-6 horas, termografía ~24 horas. Cierra con Medir, tratar, volver a medir y awake4.app cuando aplique." + ctx);
+      setMsgs([...next, { role: "assistant", content: ans }]);
+    } catch (e) { setMsgs([...next, { role: "assistant", content: "No pude responder: " + e.message }]); }
+    setBusy(false);
+  }
+  function dictar() {
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) { setAviso("Este navegador no soporta dictado. Usa Chrome."); return; }
+    const rec = new SR(); rec.lang = "es-CO"; rec.onresult = e => setTexto(Array.from(e.results).map(r => r[0].transcript).join(" ")); rec.start();
+  }
+  function hablar(t) { try { window.speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(t); u.lang = "es-US"; window.speechSynthesis.speak(u); } catch {} }
+  async function enviarOrden() {
+    if (!orden.trim()) return;
+    const { data, error } = await rest.insert("adri", { orden: orden.trim(), estado: "pendiente" });
+    if (error) { setAviso("No se pudo guardar la orden para Adri: " + error); return; }
+    setOrden(""); setAviso("Orden guardada para Adri."); if (data?.[0]) setOrdenes(prev => [data[0], ...prev]); else cargarOrdenes();
+  }
+  return (
+    <div style={{ display: "grid", gap: 16 }}>
+      <div style={card}>
+        <h3 style={{ margin: "0 0 4px", color: C.text }}>🧠 ALEX — Ayudante clínico</h3>
+        <div style={{ color: C.muted, fontSize: 13, marginBottom: 12 }}>Pregunta por casos, estudios o contenido. awake4.app</div>
+        <select style={input} value={pacId} onChange={e => setPacId(e.target.value)}>
+          <option value="">Sin paciente (pregunta general)</option>
+          {patients.map(p => <option key={p.id} value={p.id}>{p.nombre} {p.apellido || ""}</option>)}
+        </select>
+        <div style={{ display: "grid", gap: 10, maxHeight: "50vh", overflowY: "auto", marginBottom: 12 }}>
+          {msgs.map((m, i) => (
+            <div key={i} style={{ background: m.role === "user" ? C.panel2 : C.bg, border: `1px solid ${C.border}`, borderRadius: 12, padding: 12, color: C.text, fontSize: 14, lineHeight: 1.6, whiteSpace: "pre-wrap" }}>
+              <strong style={{ color: C.teal }}>{m.role === "user" ? "Javier" : "ALEX"}: </strong>{m.content}
+              {m.role === "assistant" && <div><button style={{ background: "none", border: "none", color: C.teal, cursor: "pointer", fontWeight: 700, padding: "6px 0 0" }} onClick={() => hablar(m.content)}>🔊 Escuchar</button></div>}
+            </div>
+          ))}
+          {busy && <div style={{ color: C.muted }}>ALEX está pensando…</div>}
+        </div>
+        <textarea style={{ ...input, minHeight: 80 }} placeholder="Escribe o dicta tu pregunta…" value={texto} onChange={e => setTexto(e.target.value)} />
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <button style={btn} onClick={enviar} disabled={busy}>Preguntar a ALEX</button>
+          <button style={btnGhost} onClick={dictar}>🎤 Dictar</button>
+        </div>
+      </div>
+      <div style={card}>
+        <h3 style={{ margin: "0 0 4px", color: C.text }}>🤖 Adri — Órdenes</h3>
+        <div style={{ color: C.muted, fontSize: 13, marginBottom: 12 }}>Deja la orden guardada en la app.</div>
+        <textarea style={{ ...input, minHeight: 70 }} placeholder="Orden para Adri…" value={orden} onChange={e => setOrden(e.target.value)} />
+        <button style={btn} onClick={enviarOrden}>Guardar orden</button>
+        {aviso && <p style={{ color: C.teal, fontSize: 14 }}>{aviso}</p>}
+        {ordenes.map((o, i) => <div key={o.id || i} style={{ color: C.text, fontSize: 14, padding: "10px 0", borderTop: `1px solid ${C.border}` }}>{o.orden || o.texto || JSON.stringify(o)} <span style={{ color: C.muted }}>· {o.estado || ""}</span></div>)}
+      </div>
+    </div>
+  );
+}
+function Videos() {
+  const [videos, setVideos] = useState(() => { try { return JSON.parse(localStorage.getItem("a4w_videos") || "[]"); } catch { return []; } });
+  const [titulo, setTitulo] = useState(""); const [url, setUrl] = useState(""); const [aviso, setAviso] = useState("");
+  function guardar(list) { setVideos(list); localStorage.setItem("a4w_videos", JSON.stringify(list)); }
+  function agregar() {
+    if (!url.trim()) { setAviso("Pega el enlace del video (YouTube, Instagram o MP4)."); return; }
+    guardar([{ id: Date.now(), titulo: titulo.trim() || "Video Awake4Wellness", url: url.trim(), fecha: new Date().toISOString() }, ...videos]);
+    setTitulo(""); setUrl(""); setAviso("Video montado en tu biblioteca.");
+  }
+  function subir(e) {
+    const f = e.target.files?.[0]; if (!f) return;
+    guardar([{ id: Date.now(), titulo: titulo.trim() || f.name, url: URL.createObjectURL(f), local: true, fecha: new Date().toISOString() }, ...videos]);
+    setAviso("Video cargado para verlo aquí. Para publicarlo, súbelo a Instagram/YouTube y pega aquí el enlace.");
+  }
+  const yt = u => { const m = u.match(/(?:youtube\.com\/(?:watch\?v=|shorts\/)|youtu\.be\/)([\w-]{6,})/); return m ? `https://www.youtube.com/embed/${m[1]}` : null; };
+  return (
+    <div style={{ display: "grid", gap: 16 }}>
+      <div style={card}>
+        <h3 style={{ margin: "0 0 4px", color: C.text }}>🎬 Montar videos</h3>
+        <div style={{ color: C.muted, fontSize: 13, marginBottom: 12 }}>Pega el enlace o sube el archivo. Recuerda: awake4.app visible siempre, audio en el idioma del video y subtítulos cruzados.</div>
+        <input style={input} placeholder="Título del video" value={titulo} onChange={e => setTitulo(e.target.value)} />
+        <input style={input} placeholder="Enlace YouTube / Instagram / MP4" value={url} onChange={e => setUrl(e.target.value)} />
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <button style={btn} onClick={agregar}>Montar video</button>
+          <label style={{ ...btnGhost, display: "inline-block" }}>📤 Subir archivo<input type="file" accept="video/*" onChange={subir} style={{ display: "none" }} /></label>
+        </div>
+        {aviso && <p style={{ color: C.teal, fontSize: 14 }}>{aviso}</p>}
+      </div>
+      {videos.length === 0 && <div style={{ ...card, color: C.muted, textAlign: "center" }}>Todavía no hay videos montados. Pega el primero arriba.</div>}
+      {videos.map(v => (
+        <div key={v.id} style={card}>
+          <div style={{ display: "flex", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
+            <strong style={{ color: C.text }}>{v.titulo}</strong>
+            <button style={{ background: "none", border: "none", color: C.danger, cursor: "pointer", fontWeight: 700 }} onClick={() => guardar(videos.filter(x => x.id !== v.id))}>Quitar</button>
+          </div>
+          <div style={{ marginTop: 12 }}>
+            {yt(v.url) ? <iframe src={yt(v.url)} title={v.titulo} style={{ width: "100%", aspectRatio: "16/9", border: "none", borderRadius: 12 }} allowFullScreen />
+              : /\.mp4($|\?)/i.test(v.url) || v.local ? <video src={v.url} controls playsInline style={{ width: "100%", borderRadius: 12, background: "#000" }} />
+              : <a href={v.url} target="_blank" rel="noreferrer" style={{ color: C.teal, fontWeight: 800 }}>▶ Abrir video</a>}
+          </div>
+          <div style={{ display: "flex", gap: 8, marginTop: 12, flexWrap: "wrap" }}>
+            <button style={btnGhost} onClick={() => navigator.clipboard.writeText(v.url)}>Copiar enlace</button>
+            <a href={`https://wa.me/?text=${encodeURIComponent(v.titulo + " — Awake4Wellness awake4.app " + v.url)}`} target="_blank" rel="noreferrer" style={{ ...btnGhost, textDecoration: "none" }}>Compartir por WhatsApp</a>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+const MODULOS = [
+  ["dashboard", "📊 Dashboard", "Vista general real"], ["flir", "🌡️ Termografía FLIR", "Subir imagen y guardar nota"],
+  ["copilot", "🧠 ALEX", "Ayudante clínico"], ["nutricion", "🧬 Nutrición", "Reportes y orientación"],
+  ["devices", "🔌 Dispositivos", "Hub de integraciones"], ["inbody", "⚖️ InBody", "Composición corporal"],
+  ["vald", "💪 VALD", "Fuerza y rendimiento"], ["bodygee", "🔵 Bodygee", "Escaneo 3D corporal"],
+  ["wearables", "⌚ Wearables", "Garmin / Polar / Fitbit"], ["analytics", "📈 Analytics", "Métricas reales"],
+  ["telemedicina", "📱 Telemedicina", "Video y WhatsApp con el paciente"], ["pagos", "💳 Planes y Pagos", "Cotizar y cobrar"],
+  ["prescripciones", "💊 Prescripciones", "Indicaciones para el paciente"], ["conocimiento", "📚 Base de Conocimiento", "Preguntar a ALEX"],
+  ["educacion", "🎓 Educación", "Videos y formación"], ["anillo", "💍 Anillo Inteligente", "Datos del anillo"],
+  ["facturacion", "💵 Facturación", "Cotizaciones"], ["adri", "🤖 Adri", "Órdenes"], ["reporte", "📄 Reporte", "PDF e historia"],
+  ["fuerza", "💪 Fuerza Muscular", "Evaluación de fuerza"],
+];
+function Modulos({ patients, citas, setTab }) {
+  const [mod, setMod] = useState(null); const [pacId, setPacId] = useState(""); const [nota, setNota] = useState("");
+  const [aviso, setAviso] = useState(""); const [img, setImg] = useState(""); const [items, setItems] = useState({});
+  const pac = patients.find(p => p.id === pacId);
+  const catalogo = [["Consulta / Evaluación", 300], ["Láser terapéutico (sesión)", 120], ["Crioterapia (sesión)", 60], ["Termografía", 150], ["Rehabilitación", 80], ["Evaluación de fuerza", 90]];
+  const total = catalogo.reduce((a, [n, p]) => a + (items[n] || 0) * p, 0);
+  async function guardarEnHistoria() {
+    if (!pac) { setAviso("Elige el paciente primero."); return; }
+    if (!nota.trim()) { setAviso("Escribe la nota primero."); return; }
+    const nombre = MODULOS.find(m => m[0] === mod)?.[1] || mod;
+    const texto = (pac.caso || "") + `\n\n[${nombre} · ${new Date().toLocaleString("es")}]\n` + nota.trim();
+    const { error } = await rest.update("patients", pac.id, { caso: texto });
+    if (error) { setAviso("No se pudo guardar: " + error); return; }
+    pac.caso = texto; setNota(""); setAviso("Guardado en la historia de " + pac.nombre + ".");
+  }
+  if (!mod) return (
+    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(170px,1fr))", gap: 12 }}>
+      {MODULOS.map(([id, nombre, desc]) => (
+        <button key={id} onClick={() => { if (id === "copilot" || id === "adri") setTab("ayudantes"); else if (id === "educacion") setTab("videos"); else if (id === "dashboard") setTab("inicio"); else { setMod(id); setAviso(""); } }} style={{ ...card, textAlign: "left", cursor: "pointer" }}>
+          <div style={{ color: C.text, fontWeight: 800, fontSize: 15 }}>{nombre}</div>
+          <div style={{ color: C.muted, fontSize: 12, marginTop: 4 }}>{desc}</div>
+        </button>
+      ))}
+    </div>
+  );
+  const nombre = MODULOS.find(m => m[0] === mod)?.[1];
+  return (
+    <div style={card}>
+      <Volver onClick={() => setMod(null)} />
+      <h3 style={{ margin: "0 0 12px", color: C.text }}>{nombre}</h3>
+      {mod === "analytics" ? (
+        <div style={{ color: C.text, fontSize: 15, lineHeight: 2 }}>
+          Pacientes: <strong>{patients.length}</strong><br />Citas próximas: <strong>{citas.filter(c => c.estado !== "cancelada" && new Date(c.fecha) >= new Date()).length}</strong><br />
+          Con historia registrada: <strong>{patients.filter(p => p.caso).length}</strong><br />Con acceso al portal: <strong>{patients.filter(p => p.portal_token).length}</strong>
+        </div>
+      ) : mod === "devices" ? (
+        <div style={{ color: C.muted, fontSize: 14, lineHeight: 2 }}>🌡️ FLIR — sube la imagen en Termografía<br />⚖️ InBody · 💪 VALD · 🔵 Bodygee · ⌚ Garmin — por conectar; mientras tanto guarda la nota en la historia del paciente desde su módulo.</div>
+      ) : (mod === "facturacion" || mod === "pagos") ? (
+        <div style={{ display: "grid", gap: 10 }}>
+          {catalogo.map(([n, p]) => (
+            <div key={n} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", color: C.text, fontSize: 14 }}>
+              <span>{n} — ${p}</span>
+              <span><button style={btnGhost} onClick={() => setItems({ ...items, [n]: Math.max(0, (items[n] || 0) - 1) })}>−</button> <strong>{items[n] || 0}</strong> <button style={btnGhost} onClick={() => setItems({ ...items, [n]: (items[n] || 0) + 1 })}>+</button></span>
+            </div>
+          ))}
+          <div style={{ color: C.text, fontSize: 18, fontWeight: 900 }}>Total: ${total}</div>
+          <a href={`https://wa.me/?text=${encodeURIComponent("Awake4Wellness — cotización: " + catalogo.filter(([n]) => items[n]).map(([n, p]) => `${n} x${items[n]} $${p * items[n]}`).join(", ") + ". Total $" + total + ". Agenda: awake4.app")}`} target="_blank" rel="noreferrer" style={{ ...btn, textDecoration: "none", textAlign: "center" }}>Enviar cotización por WhatsApp</a>
+        </div>
+      ) : (
+        <div style={{ display: "grid", gap: 10 }}>
+          <select style={{ ...input, marginBottom: 0 }} value={pacId} onChange={e => setPacId(e.target.value)}>
+            <option value="">Elige el paciente…</option>
+            {patients.map(p => <option key={p.id} value={p.id}>{p.nombre} {p.apellido || ""}</option>)}
+          </select>
+          {mod === "flir" && <label style={{ ...btnGhost, textAlign: "center" }}>📤 Subir imagen termográfica<input type="file" accept="image/*" style={{ display: "none" }} onChange={e => { const f = e.target.files?.[0]; if (f) setImg(URL.createObjectURL(f)); }} /></label>}
+          {img && <img src={img} alt="Termografía" style={{ width: "100%", borderRadius: 12 }} />}
+          {mod === "telemedicina" && pac?.telefono && <a href={`https://wa.me/${pac.telefono.replace(/\D/g, "")}?text=${encodeURIComponent("Hola " + pac.nombre + ", soy de Awake4Wellness. ¿Hacemos la teleconsulta por aquí? awake4.app")}`} target="_blank" rel="noreferrer" style={{ ...btn, textDecoration: "none", textAlign: "center" }}>📱 Teleconsulta por WhatsApp con {pac.nombre}</a>}
+          <textarea style={{ ...input, marginBottom: 0, minHeight: 110 }} placeholder={mod === "prescripciones" ? "Indicaciones para el paciente…" : mod === "conocimiento" ? "Tema a consultar (se guarda la nota; pregunta en Ayudantes)…" : "Nota / resultado de este módulo…"} value={nota} onChange={e => setNota(e.target.value)} />
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <button style={btn} onClick={guardarEnHistoria}>Guardar en la historia</button>
+            {nota && <button style={btnGhost} onClick={() => navigator.clipboard.writeText(nota)}>Copiar</button>}
+            {nota && pac?.telefono && <a href={`https://wa.me/${pac.telefono.replace(/\D/g, "")}?text=${encodeURIComponent(nota)}`} target="_blank" rel="noreferrer" style={{ ...btnGhost, textDecoration: "none" }}>Enviar al paciente</a>}
+          </div>
+        </div>
+      )}
+      {aviso && <p style={{ color: C.teal, fontSize: 14 }}>{aviso}</p>}
+    </div>
+  );
+}
+
+// ── Panel médico ───────────────────────────
 function Panel({ user, onSignOut }) {
-  const [tab, setTab] = useState("pacientes");
+  const [tab, setTab] = useState("inicio");
   const [patients, setPatients] = useState([]);
   const [citas, setCitas] = useState([]);
   const [err, setErr] = useState("");
@@ -333,9 +537,9 @@ function Panel({ user, onSignOut }) {
         </div>
         <div style={{display:"flex",gap:8}}><button style={btnGhost} onClick={() => { setTab("pacientes"); setSel(null); setEnvioId(null); setAcceso(""); window.scrollTo({top:0,behavior:"smooth"}); }}>← Volver al menú</button><button style={btnGhost} onClick={() => { setVerClave(!verClave); setErr(""); }}>Cambiar mi contraseña</button><button style={btnGhost} onClick={onSignOut}>Salir</button></div>
       </div>
-      <div style={{ display: "flex", gap: 8, marginBottom: 20 }}>
-        {[["pacientes", `Pacientes (${patients.length})`], ["agenda", `Agenda (${proximas.length})`]].map(([id, label]) => (
-          <button key={id} onClick={() => setTab(id)} style={{ padding: "11px 20px", borderRadius: 10, border: "none", cursor: "pointer", fontWeight: 800, fontSize: 15, background: tab === id ? C.teal : C.panel2, color: tab === id ? C.tealDark : C.muted }}>{label}</button>
+      <div style={{ display: "flex", gap: 8, marginBottom: 20, flexWrap: "wrap" }}>
+        {[["inicio", "Inicio"], ["pacientes", `Pacientes (${patients.length})`], ["agenda", `Agenda (${proximas.length})`], ["ayudantes", "Ayudantes"], ["videos", "Videos"], ["modulos", "Módulos"]].map(([id, label]) => (
+          <button key={id} onClick={() => setTab(id)} style={{ padding: "11px 14px", borderRadius: 10, border: "none", cursor: "pointer", fontWeight: 800, fontSize: 15, background: tab === id ? C.teal : C.panel2, color: tab === id ? C.tealDark : C.muted }}>{label}</button>
         ))}
       </div>
       {verClave && (
@@ -352,6 +556,36 @@ function Panel({ user, onSignOut }) {
       )}
       {err && <div style={{ ...card, color: C.danger, marginBottom: 16, padding: 14 }}>{err}</div>}
       {aviso && <div style={{ ...card, color: C.teal, marginBottom: 16, padding: 14 }}>{aviso}</div>}
+
+
+      {tab === "inicio" && (
+        <div style={{ display: "grid", gap: 16 }}>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(150px,1fr))", gap: 12 }}>
+            {[["👥 Pacientes", patients.length], ["📅 Citas próximas", proximas.length], ["📋 Con historia", patients.filter(p => p.caso).length], ["🔗 Con portal", patients.filter(p => p.portal_token).length]].map(([l, v]) => (
+              <div key={l} style={card}><div style={{ color: C.muted, fontSize: 13 }}>{l}</div><div style={{ color: C.text, fontSize: 30, fontWeight: 900 }}>{v}</div></div>
+            ))}
+          </div>
+          <div style={card}>
+            <h3 style={{ margin: "0 0 12px", color: C.text }}>Acceso rápido</h3>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              <button style={btn} onClick={() => setTab("pacientes")}>Pacientes</button>
+              <button style={btnGhost} onClick={() => setTab("agenda")}>Agenda</button>
+              <button style={btnGhost} onClick={() => setTab("ayudantes")}>🧠 Ayudantes</button>
+              <button style={btnGhost} onClick={() => setTab("videos")}>🎬 Montar videos</button>
+              <button style={btnGhost} onClick={() => setTab("modulos")}>Módulos</button>
+            </div>
+            <div style={{ color: C.muted, fontSize: 13, marginTop: 12 }}>Medir · Tratar · Volver a medir — awake4.app</div>
+          </div>
+          <div style={card}>
+            <h3 style={{ margin: "0 0 8px", color: C.text }}>Próximas citas</h3>
+            {proximas.length === 0 && <p style={{ color: C.muted }}>No hay citas programadas.</p>}
+            {proximas.slice(0, 5).map(c => <div key={c.id} style={{ color: C.text, fontSize: 14, padding: "8px 0", borderTop: `1px solid ${C.border}` }}><strong>{nombreDe(c.paciente_id)}</strong> · {fmtFecha(c.fecha)}</div>)}
+          </div>
+        </div>
+      )}
+      {tab === "ayudantes" && <Ayudantes patients={patients} />}
+      {tab === "videos" && <Videos />}
+      {tab === "modulos" && <Modulos patients={patients} citas={citas} setTab={setTab} />}
 
       {tab === "pacientes" && (
         <div style={{ display: "grid", gap: 16 }}>
