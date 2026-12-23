@@ -273,8 +273,8 @@ function parseConsulta(texto) {
   asigna("observacion", [/observaci[oó]n cl[ií]nica/i]);
   return out;
 }
-function GrabarConsulta({ p, onGuardar }) {
-  const [abierto, setAbierto] = useState(false);
+function GrabarConsulta({ p = {}, onGuardar, autoOpen = false }) {
+  const [abierto, setAbierto] = useState(autoOpen);
   const [grabando, setGrabando] = useState(false);
   const [transcripcion, setTranscripcion] = useState("");
   const [campos, setCampos] = useState({});
@@ -283,6 +283,7 @@ function GrabarConsulta({ p, onGuardar }) {
   const [aviso, setAviso] = useState("");
   const [guardando, setGuardando] = useState(false);
   const refs = React.useRef({});
+  useEffect(() => { if (autoOpen) abrir(); }, []);
   const SR = typeof window !== "undefined" && (window.SpeechRecognition || window.webkitSpeechRecognition);
   function abrir() {
     setCampos({ nombre: `${p.nombre || ""} ${p.apellido || ""}`.trim(), email: p.email || "", telefono: p.telefono || "", diagnostico: p.condicion_principal || "" });
@@ -380,14 +381,14 @@ function GrabarConsulta({ p, onGuardar }) {
     setGuardando(false);
     if (ok) { setAbierto(false); setTranscripcion(""); setFotos([]); setAudioUrl(""); }
   }
-  if (!abierto) return <button style={{ ...btn, width: "100%", padding: 16, fontSize: 16 }} onClick={abrir}>● Grabar consulta</button>;
+  if (!abierto) return <button style={{ ...btn, width: "100%", padding: 18, fontSize: 18 }} onClick={abrir}>🎙 Agregar / Grabar consulta</button>;
   const edad = edadDe(campos.fecha_nacimiento);
   const inp = { ...input, marginBottom: 0 };
   return (
     <div style={{ display: "grid", gap: 12, background: C.panel2, border: `1px solid ${C.teal}`, borderRadius: 12, padding: 14 }}>
-      <div style={{ color: C.text, fontWeight: 900, fontSize: 17 }}>Grabar consulta — {p.nombre} {p.apellido || ""}</div>
-      <div style={{ color: C.muted, fontSize: 13 }}>Habla con el paciente. Los campos se llenan solos; lo no dicho queda «Pendiente». Nada se guarda hasta que revises y toques Guardar.</div>
-      <button style={{ ...btn, width: "100%", padding: 16, fontSize: 16, background: grabando ? C.danger : C.teal, color: grabando ? "#fff" : C.tealDark }} onClick={grabar}>{grabando ? "■ Detener grabación" : "● Grabar consulta"}</button>
+      <div style={{ color: C.text, fontWeight: 900, fontSize: 17 }}>🎙 Grabar consulta{p.nombre ? " — " + p.nombre + " " + (p.apellido || "") : " — paciente nuevo"}</div>
+      <div style={{ color: C.muted, fontSize: 13 }}>1) Graba lo que escuchaste. 2) Revisa los campos llenos. 3) Guarda. Habla con el paciente; los campos se llenan solos; lo no dicho queda «Pendiente». Nada se guarda hasta que revises y toques Guardar.</div>
+      <button style={{ ...btn, width: "100%", padding: 16, fontSize: 16, background: grabando ? C.danger : C.teal, color: grabando ? "#fff" : C.tealDark }} onClick={grabar}>{grabando ? "■ Detener grabación" : "🎙 Grabar lo que escuché"}</button>
       {audioUrl && <audio controls src={audioUrl} style={{ width: "100%" }} />}
       {aviso && <div style={{ color: C.warning, fontSize: 14 }}>{aviso}</div>}
       <label style={{ color: C.muted, fontSize: 13 }}>Transcripción (editable)
@@ -655,6 +656,8 @@ function Panel({ user, onSignOut }) {
   const [aviso, setAviso] = useState("");
   const [histDraft, setHistDraft] = useState("");
   const [verClave, setVerClave] = useState(false);
+  const [grabarNuevo, setGrabarNuevo] = useState(false);
+  const [grabarId, setGrabarId] = useState(null);
   const [claveNueva, setClaveNueva] = useState("");
   const [claveNueva2, setClaveNueva2] = useState("");
   const [claveBusy, setClaveBusy] = useState(false);
@@ -740,6 +743,21 @@ function Panel({ user, onSignOut }) {
     setHistDraft(actualizado.caso); setAviso("Consulta guardada en la historia completa de " + p.nombre + ".");
     return true;
   }
+  async function crearDesdeGrabacion(bloque, campos) {
+    const partes = (campos.nombre || form.nombre || "").trim().split(/\s+/).filter(Boolean);
+    if (!partes.length) { setErr("Falta el nombre del paciente: escríbelo en el campo Nombre antes de guardar."); return false; }
+    const nuevo = { nombre: partes[0], apellido: partes.slice(1).join(" "), telefono: (campos.telefono || form.telefono || "").trim(), email: (campos.email || form.email || "").trim(), condicion_principal: (campos.diagnostico || campos.motivo || form.condicion_principal || "").trim(), caso: bloque.replace(/^\n+/, "") };
+    const { data, error } = await rest.insert("patients", nuevo);
+    if (error) { setErr("No se pudo crear el paciente: " + error); return false; }
+    setErr(""); setGrabarNuevo(false); setForm({ nombre: "", apellido: "", telefono: "", email: "", condicion_principal: "" });
+    if (data?.[0]) { setPatients(prev => [data[0], ...prev]); setSel(data[0]); setHistDraft(data[0].caso || ""); }
+    setAviso("Paciente creado con su historia grabada: " + nuevo.nombre + ".");
+    return true;
+  }
+  function abrirGrabacion(p) {
+    setSel(p); setGrabarId(p.id); setAcceso(""); setHistDraft(p.caso || "");
+    setTimeout(() => document.getElementById("grabar-" + p.id)?.scrollIntoView({ behavior: "smooth", block: "start" }), 150);
+  }
   async function cambiarClave() {
     if (claveNueva.length < 8) { setErr("La contraseña debe tener al menos 8 caracteres."); return; }
     if (claveNueva !== claveNueva2) { setErr("Las contraseñas no coinciden."); return; }
@@ -812,7 +830,8 @@ function Panel({ user, onSignOut }) {
           <div style={card}>
             <h3 style={{ margin: "0 0 12px", color: C.text }}>Acceso rápido</h3>
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-              <button style={btn} onClick={() => setTab("pacientes")}>Pacientes</button>
+              <button style={{ ...btn, padding: "14px 18px", fontSize: 16 }} onClick={() => { setTab("pacientes"); setGrabarNuevo(true); }}>🎙 Grabar paciente</button>
+              <button style={btnGhost} onClick={() => setTab("pacientes")}>Pacientes</button>
               <button style={btnGhost} onClick={() => setTab("agenda")}>Agenda</button>
               <button style={btnGhost} onClick={() => setTab("ayudantes")}>🧠 Ayudantes</button>
               <button style={btnGhost} onClick={() => setTab("videos")}>🎬 Montar videos</button>
@@ -833,6 +852,11 @@ function Panel({ user, onSignOut }) {
 
       {tab === "pacientes" && (
         <div style={{ display: "grid", gap: 16 }}>
+          <div style={{ ...card, border: `2px solid ${C.teal}` }}>
+            <button style={{ ...btn, width: "100%", padding: 20, fontSize: 20 }} onClick={() => setGrabarNuevo(!grabarNuevo)}>🎙 Grabar paciente nuevo</button>
+            <div style={{ color: C.muted, fontSize: 14, marginTop: 10, textAlign: "center" }}>Toca, graba lo que escuchaste, revisa los campos llenos y guarda. Nada se crea hasta que toques Guardar.</div>
+            {grabarNuevo && <div style={{ marginTop: 14 }}><GrabarConsulta key="nuevo" p={{ nombre: form.nombre, apellido: form.apellido, telefono: form.telefono, email: form.email, condicion_principal: form.condicion_principal }} autoOpen onGuardar={crearDesdeGrabacion} /></div>}
+          </div>
           <div style={card}>
             <h3 style={{ margin: "0 0 14px", color: C.text }}>Nuevo paciente</h3>
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
@@ -856,7 +880,8 @@ function Panel({ user, onSignOut }) {
                   <div style={{ color: C.muted, fontSize: 14 }}>{[p.telefono, p.email, p.condicion_principal].filter(Boolean).join(" · ")}</div>
                 </div>
                 <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                  <button style={btn} onClick={() => abrirEnvio(p)}>Enviar acceso al paciente</button>
+                  <button style={{ ...btn, padding: "13px 16px", fontSize: 16 }} onClick={() => abrirGrabacion(p)}>🎙 Agregar / Grabar</button>
+                  <button style={btnGhost} onClick={() => abrirEnvio(p)}>Enviar acceso al paciente</button>
                   <button style={btnGhost} onClick={() => { setSel(sel?.id === p.id ? null : p); setAcceso(""); setHistDraft(p.caso || ""); }}>Ver historia / Acceso y cita</button>
                 </div>
               </div>
@@ -881,7 +906,7 @@ function Panel({ user, onSignOut }) {
                     </div>
                   )}
                   <button style={btnGhost} onClick={() => { setSel(null); setEnvioId(null); setAcceso(""); }}>← Volver al menú</button>
-                  <GrabarConsulta p={p} onGuardar={(bloque, campos) => guardarConsulta(p, bloque, campos)} />
+                  <div id={"grabar-" + p.id}><GrabarConsulta key={p.id + "-" + (grabarId === p.id ? "abierto" : "cerrado")} p={p} autoOpen={grabarId === p.id} onGuardar={(bloque, campos) => guardarConsulta(p, bloque, campos)} /></div>
                   <div style={{ display: "grid", gap: 10, background: C.panel2, border: `1px solid ${C.border}`, borderRadius: 12, padding: 14 }}>
                     <div style={{ color: C.text, fontWeight: 800, fontSize: 16 }}>Historia clínica completa{p.caso ? ` (${p.caso.length.toLocaleString("es")} caracteres)` : ""}</div>
                     {p.caso ? <div style={{ color: C.text, fontSize: 14, lineHeight: 1.65, whiteSpace: "pre-wrap", overflowWrap: "anywhere", wordBreak: "break-word", maxHeight: "72vh", overflowY: "auto", overflowX: "hidden", background: C.bg, border: `1px solid ${C.border}`, borderRadius: 10, padding: 14, WebkitOverflowScrolling: "touch" }}>{p.caso}</div> : <div style={{ color: C.muted, fontSize: 14 }}>Sin historia registrada todavía. Escríbela abajo y guarda.</div>}
