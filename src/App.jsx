@@ -1,7 +1,7 @@
 // Awake4Wellness — versión limpia y profesional
 // Solo: acceso Médico / Paciente · Pacientes · Agenda · enlace de portal
 // Sin demo, sin pacientes falsos, sin módulos de relleno.
-import { useState, useEffect } from "react";
+import React, { useState, useEffect } from "react";
 
 const SUPABASE_URL = "https://paizrpynckjgedbvjyqy.supabase.co";
 const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InBhaXpycHluY2tqZ2VkYnZqeXF5Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODAxNDUyNzEsImV4cCI6MjA5NTcyMTI3MX0.CkSRdZt93-LN9EbFqT3PXeZjGaxgWVlalV5hecPJwOY"; // clave pública (anon), la misma del bundle actual
@@ -99,6 +99,8 @@ function Portal({ tok }) {
           <div style={card}>
             <div style={{ fontSize: 20, fontWeight: 800, color: C.text }}>Hola, {d.paciente?.nombre} {d.paciente?.apellido}</div>
             {d.paciente?.condicion_principal && <div style={{ color: C.muted, marginTop: 4 }}>{d.paciente.condicion_principal}</div>}
+            {[d.paciente?.telefono, d.paciente?.email].filter(Boolean).length > 0 && <div style={{ color: C.muted, marginTop: 4, fontSize: 14 }}>{[d.paciente?.telefono, d.paciente?.email].filter(Boolean).join(" · ")}</div>}
+            {activas[0] && <div style={{ marginTop: 12, background: C.panel2, border: `1px solid ${C.border}`, borderRadius: 10, padding: 12, color: C.text }}><strong>Tu próxima cita:</strong> {fmtFecha(activas[0].fecha)} · {activas[0].estado}</div>}
           </div>
           <div style={card}>
             <h3 style={{ margin: "0 0 12px", color: C.text }}>Agendar mi cita</h3>
@@ -202,6 +204,236 @@ function Login({ onLogin }) {
   );
 }
 
+
+
+// ── Grabar consulta: voz → campos revisables → historia completa ──
+const CAMPOS_CONSULTA = [
+  ["nombre", "Nombre completo"], ["fecha_nacimiento", "Fecha de nacimiento"], ["sexo", "Sexo"],
+  ["email", "Email"], ["telefono", "Teléfono"],
+  ["ant_oncologicos", "Antecedentes oncológicos"], ["ant_quirurgicos", "Antecedentes quirúrgicos"],
+  ["ant_fracturas", "Antecedentes de fracturas"], ["alergias", "Alergias medicamentosas"],
+  ["medicamentos", "Medicamentos y suplementos actuales"], ["actividad_fisica", "Actividad física"],
+  ["motivo", "Motivo de consulta"], ["dolor_eva", "Nivel del dolor (EVA 0-10)"],
+  ["diagnostico", "Diagnóstico (dx)"], ["evolucion", "Tiempo de evolución"],
+  ["limitaciones", "Limitaciones funcionales"], ["tratamientos_previos", "Tratamientos previos"],
+  ["examen_fisico", "Examen físico"], ["termografia", "Evaluación termográfica"],
+  ["observacion", "Observación clínica"],
+];
+const MESES = { enero: 1, febrero: 2, marzo: 3, abril: 4, mayo: 5, junio: 6, julio: 7, agosto: 8, septiembre: 9, setiembre: 9, octubre: 10, noviembre: 11, diciembre: 12 };
+function edadDe(f) {
+  const m = String(f || "").match(/(\d{4})-(\d{2})-(\d{2})/) || String(f || "").match(/(\d{1,2})[/-](\d{1,2})[/-](\d{4})/);
+  if (!m) return "";
+  const [y, mo, d] = m[1].length === 4 ? [+m[1], +m[2], +m[3]] : [+m[3], +m[2], +m[1]];
+  const hoy = new Date(); let e = hoy.getFullYear() - y;
+  if (hoy.getMonth() + 1 < mo || (hoy.getMonth() + 1 === mo && hoy.getDate() < d)) e--;
+  return e >= 0 && e < 130 ? String(e) : "";
+}
+function parseConsulta(texto) {
+  const t = " " + (texto || "").replace(/\s+/g, " ").trim() + " ";
+  const out = {};
+  const busca = (re) => { const m = t.match(re); return m ? m[1].trim().replace(/[.;]+$/, "") : ""; };
+  out.email = busca(/([\w.+-]+@[\w-]+\.[\w.]+)/i);
+  out.telefono = busca(/(?:tel[eé]fono|celular|whatsapp|n[uú]mero)\D{0,12}(\+?[\d][\d\s-]{6,}\d)/i);
+  const fn = t.match(/(\d{1,2})\s+de\s+(enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|setiembre|octubre|noviembre|diciembre)\s+de\s+(\d{4})/i);
+  if (fn) out.fecha_nacimiento = `${fn[3]}-${String(MESES[fn[2].toLowerCase()]).padStart(2, "0")}-${String(+fn[1]).padStart(2, "0")}`;
+  else out.fecha_nacimiento = busca(/(?:fecha de nacimiento|naci[oó](?:\s+el)?|cumplea[nñ]os)\D{0,10}(\d{1,2}[/-]\d{1,2}[/-]\d{4}|\d{4}-\d{2}-\d{2})/i);
+  if (/femenino|sexo\s*:\s*f\b|es mujer/i.test(t)) out.sexo = "Femenino";
+  else if (/masculino|sexo\s*:\s*m\b|es hombre/i.test(t)) out.sexo = "Masculino";
+  out.nombre = busca(/(?:paciente|nombre|se llama)\s*[:\-]?\s*([A-ZÁÉÍÓÚÑ][a-záéíóúñ]+(?:\s+(?:de\s+la|de\s+los|de|del|la|los|las|[A-ZÁÉÍÓÚÑ][a-záéíóúñ]+)){1,5})/i);
+  const pesoLb = busca(/(\d+(?:[.,]\d+)?)\s*(?:libras|lb)\b/i), pesoKg = busca(/(\d+(?:[.,]\d+)?)\s*(?:kilos|kilogramos|kg)\b/i);
+  if (pesoLb) { out.peso_lb = pesoLb.replace(",", "."); out.peso_kg = (parseFloat(out.peso_lb) * 0.453592).toFixed(1); }
+  else if (pesoKg) { out.peso_kg = pesoKg.replace(",", "."); out.peso_lb = (parseFloat(out.peso_kg) / 0.453592).toFixed(1); }
+  const cm = busca(/(\d{2,3}(?:[.,]\d+)?)\s*(?:cent[ií]metros|cm)\b/i);
+  const metros = busca(/(\d)[.,](\d{1,2})\s*(?:metros|m)\b/i);
+  const pies = t.match(/(\d)\s*(?:pies|pie|ft|')\s*(?:y\s*)?(\d{1,2})?\s*(?:pulgadas|in|")?/i);
+  if (cm) out.estatura_cm = cm.replace(",", ".");
+  else if (metros) out.estatura_cm = String(Math.round(parseFloat(metros.replace(",", ".")) * 100));
+  else if (pies) out.estatura_cm = String(Math.round(((+pies[1]) * 12 + (+(pies[2] || 0))) * 2.54));
+  if (out.estatura_cm) { const tot = parseFloat(out.estatura_cm) / 2.54; out.estatura_pies = String(Math.floor(tot / 12)); out.estatura_pulgadas = String(Math.round(tot % 12)); }
+  out.dolor_eva = busca(/(?:dolor|eva)[^0-9]{0,24}(\d{1,2})\s*(?:\/|de|sobre)?\s*(?:10)?\b/i);
+  if (out.dolor_eva && +out.dolor_eva > 10) out.dolor_eva = "";
+  const frases = t.split(/(?<=[.;])\s+/).map(s => s.trim()).filter(Boolean);
+  const asigna = (campo, claves) => {
+    const f = frases.find(s => claves.some(k => k.test(s)));
+    if (f) out[campo] = f.replace(/^[^:]{0,60}:\s*/, "").trim();
+  };
+  asigna("ant_oncologicos", [/oncol[oó]gic/i, /c[aá]ncer/i]);
+  asigna("ant_quirurgicos", [/quir[uú]rgic/i, /cirug[ií]a/i, /operad/i]);
+  asigna("ant_fracturas", [/fractura/i]);
+  asigna("alergias", [/alergi/i]);
+  asigna("medicamentos", [/medicamento/i, /suplemento/i, /toma\s/i]);
+  asigna("actividad_fisica", [/actividad f[ií]sica/i, /yoga/i, /caminata/i, /ejercicio/i, /deporte/i, /pickleball/i, /tenis/i]);
+  asigna("motivo", [/motivo de consulta/i, /viene por/i, /consulta por/i]);
+  asigna("diagnostico", [/diagn[oó]stico/i, /\bdx\b/i]);
+  asigna("evolucion", [/evoluci[oó]n/i, /desde hace/i, /hace\s+\w+\s+(d[ií]as|semanas|meses|a[nñ]os)/i]);
+  asigna("limitaciones", [/limitaci/i, /no puede/i, /dificultad para/i]);
+  asigna("tratamientos_previos", [/quimioterapia/i, /radioterapia/i, /tratamiento hormonal/i, /tratamientos previos/i, /infiltraci/i, /fisioterapia/i]);
+  asigna("examen_fisico", [/examen f[ií]sico/i, /a la palpaci[oó]n/i, /rango de movimiento/i]);
+  asigna("termografia", [/termograf/i]);
+  asigna("observacion", [/observaci[oó]n cl[ií]nica/i]);
+  return out;
+}
+function GrabarConsulta({ p, onGuardar }) {
+  const [abierto, setAbierto] = useState(false);
+  const [grabando, setGrabando] = useState(false);
+  const [transcripcion, setTranscripcion] = useState("");
+  const [campos, setCampos] = useState({});
+  const [fotos, setFotos] = useState([]);
+  const [audioUrl, setAudioUrl] = useState("");
+  const [aviso, setAviso] = useState("");
+  const [guardando, setGuardando] = useState(false);
+  const refs = React.useRef({});
+  const SR = typeof window !== "undefined" && (window.SpeechRecognition || window.webkitSpeechRecognition);
+  function abrir() {
+    setCampos({ nombre: `${p.nombre || ""} ${p.apellido || ""}`.trim(), email: p.email || "", telefono: p.telefono || "", diagnostico: p.condicion_principal || "" });
+    setAbierto(true); setAviso("");
+  }
+  function llenar(texto) {
+    const parsed = parseConsulta(texto);
+    setCampos(prev => { const n = { ...prev }; Object.entries(parsed).forEach(([k, v]) => { if (v) n[k] = v; }); return n; });
+    setAviso("Campos llenados desde la transcripción. Revisa y corrige antes de guardar.");
+  }
+  async function grabar() {
+    if (grabando) { refs.current.rec?.stop(); refs.current.mr?.state === "recording" && refs.current.mr.stop(); setGrabando(false); return; }
+    setAviso("");
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mr = new MediaRecorder(stream); const chunks = [];
+      mr.ondataavailable = e => chunks.push(e.data);
+      mr.onstop = () => { setAudioUrl(URL.createObjectURL(new Blob(chunks, { type: mr.mimeType || "audio/webm" }))); stream.getTracks().forEach(x => x.stop()); };
+      mr.start(); refs.current.mr = mr;
+    } catch { setAviso("No se pudo abrir el micrófono. Revisa el permiso o escribe la transcripción abajo."); }
+    if (SR) {
+      const rec = new SR(); rec.lang = "es-US"; rec.continuous = true; rec.interimResults = true;
+      let base = transcripcion ? transcripcion + " " : "";
+      rec.onresult = e => {
+        let final = "", interim = "";
+        for (const r of e.results) (r.isFinal ? final += r[0].transcript + " " : interim += r[0].transcript);
+        setTranscripcion(base + final + interim);
+        if (final) llenar(base + final);
+      };
+      rec.onerror = () => setAviso("La transcripción automática falló. El audio quedó grabado y puedes escribir/editar el texto abajo.");
+      rec.onend = () => setGrabando(false);
+      refs.current.rec = rec; try { rec.start(); } catch {}
+    } else {
+      setAviso("Este navegador no transcribe solo (usa Chrome). El audio se graba y puedes escribir la transcripción abajo; luego toca «Llenar campos».");
+    }
+    setGrabando(true);
+  }
+  function setCampo(k, v) {
+    setCampos(prev => {
+      const n = { ...prev, [k]: v };
+      if (k === "peso_lb" && v) n.peso_kg = (parseFloat(v) * 0.453592).toFixed(1);
+      if (k === "peso_kg" && v) n.peso_lb = (parseFloat(v) / 0.453592).toFixed(1);
+      if (k === "estatura_cm" && v) { const tot = parseFloat(v) / 2.54; n.estatura_pies = String(Math.floor(tot / 12)); n.estatura_pulgadas = String(Math.round(tot % 12)); }
+      if ((k === "estatura_pies" || k === "estatura_pulgadas")) n.estatura_cm = String(Math.round(((+n.estatura_pies || 0) * 12 + (+n.estatura_pulgadas || 0)) * 2.54));
+      return n;
+    });
+  }
+  function agregarFotos(e) {
+    [...(e.target.files || [])].forEach(file => {
+      const img = new Image(); const url = URL.createObjectURL(file);
+      img.onload = () => {
+        const escala = Math.min(1, 900 / Math.max(img.width, img.height));
+        const cv = document.createElement("canvas"); cv.width = Math.round(img.width * escala); cv.height = Math.round(img.height * escala);
+        cv.getContext("2d").drawImage(img, 0, 0, cv.width, cv.height);
+        setFotos(prev => [...prev, { nombre: file.name, data: cv.toDataURL("image/jpeg", 0.72), descripcion: "" }]);
+        URL.revokeObjectURL(url);
+      };
+      img.src = url;
+    });
+    e.target.value = "";
+  }
+  function dictarDescripcion(i) {
+    if (!SR) { setAviso("Este navegador no transcribe solo: escribe la descripción de la foto."); return; }
+    const rec = new SR(); rec.lang = "es-US"; rec.interimResults = false;
+    rec.onresult = e => { const txt = e.results[0][0].transcript; setFotos(prev => prev.map((f, j) => j === i ? { ...f, descripcion: (f.descripcion + " " + txt).trim() } : f)); };
+    try { rec.start(); } catch {}
+  }
+  async function guardar() {
+    const edad = edadDe(campos.fecha_nacimiento);
+    const linea = (label, v) => `* ${label}: ${v && String(v).trim() ? String(v).trim() : "Pendiente."}`;
+    const bloque = [
+      `\n\n---\nConsulta grabada — ${new Date().toLocaleString("es")} — Awake4Wellness`,
+      `\n1. Datos de identificación`,
+      linea("Paciente", campos.nombre), linea("Fecha de nacimiento", campos.fecha_nacimiento),
+      linea("Edad", edad ? edad + " años" : ""), linea("Sexo", campos.sexo),
+      linea("Email", campos.email), linea("Teléfono", campos.telefono),
+      linea("Peso", campos.peso_lb || campos.peso_kg ? `${campos.peso_lb || "—"} lb / ${campos.peso_kg || "—"} kg` : ""),
+      linea("Estatura", campos.estatura_cm ? `${campos.estatura_cm} cm (${campos.estatura_pies || 0} pies ${campos.estatura_pulgadas || 0} pulgadas)` : ""),
+      `\n2. Antecedentes personales`,
+      linea("Antecedentes oncológicos", campos.ant_oncologicos), linea("Antecedentes quirúrgicos", campos.ant_quirurgicos),
+      linea("Antecedentes de fracturas", campos.ant_fracturas), linea("Alergias medicamentosas", campos.alergias),
+      linea("Medicamentos y suplementos actuales", campos.medicamentos),
+      `\n3. Actividad física`, linea("Actividad física", campos.actividad_fisica),
+      `\n4. Consulta actual`,
+      linea("Motivo de consulta", campos.motivo), linea("Nivel del dolor (EVA)", campos.dolor_eva ? campos.dolor_eva + " / 10" : ""),
+      linea("Diagnóstico (dx)", campos.diagnostico), linea("Tiempo de evolución", campos.evolucion),
+      linea("Limitaciones funcionales", campos.limitaciones), linea("Tratamientos previos", campos.tratamientos_previos),
+      linea("Examen físico", campos.examen_fisico), linea("Evaluación termográfica", campos.termografia),
+      `\nObservación clínica: ${campos.observacion?.trim() || "Pendiente."}`,
+      transcripcion.trim() ? `\nTranscripción completa de la consulta:\n${transcripcion.trim()}` : "",
+      ...fotos.map((f, i) => `\nFoto ${i + 1} (${f.nombre}): ${f.descripcion.trim() || "Sin descripción."}\n![Foto ${i + 1}](${f.data})`),
+    ].join("\n");
+    setGuardando(true);
+    const ok = await onGuardar(bloque, campos);
+    setGuardando(false);
+    if (ok) { setAbierto(false); setTranscripcion(""); setFotos([]); setAudioUrl(""); }
+  }
+  if (!abierto) return <button style={{ ...btn, width: "100%", padding: 16, fontSize: 16 }} onClick={abrir}>● Grabar consulta</button>;
+  const edad = edadDe(campos.fecha_nacimiento);
+  const inp = { ...input, marginBottom: 0 };
+  return (
+    <div style={{ display: "grid", gap: 12, background: C.panel2, border: `1px solid ${C.teal}`, borderRadius: 12, padding: 14 }}>
+      <div style={{ color: C.text, fontWeight: 900, fontSize: 17 }}>Grabar consulta — {p.nombre} {p.apellido || ""}</div>
+      <div style={{ color: C.muted, fontSize: 13 }}>Habla con el paciente. Los campos se llenan solos; lo no dicho queda «Pendiente». Nada se guarda hasta que revises y toques Guardar.</div>
+      <button style={{ ...btn, width: "100%", padding: 16, fontSize: 16, background: grabando ? C.danger : C.teal, color: grabando ? "#fff" : C.tealDark }} onClick={grabar}>{grabando ? "■ Detener grabación" : "● Grabar consulta"}</button>
+      {audioUrl && <audio controls src={audioUrl} style={{ width: "100%" }} />}
+      {aviso && <div style={{ color: C.warning, fontSize: 14 }}>{aviso}</div>}
+      <label style={{ color: C.muted, fontSize: 13 }}>Transcripción (editable)
+        <textarea style={{ ...inp, minHeight: 120, marginTop: 6 }} value={transcripcion} onChange={e => setTranscripcion(e.target.value)} placeholder="Aquí aparece lo que hablas. También puedes escribir o pegar el texto." /></label>
+      <button style={btnGhost} onClick={() => llenar(transcripcion)}>Llenar campos desde el texto</button>
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+        {CAMPOS_CONSULTA.map(([k, label]) => (
+          <label key={k} style={{ color: C.muted, fontSize: 13 }}>{label}
+            {k === "sexo"
+              ? <select style={{ ...inp, marginTop: 6 }} value={campos[k] || ""} onChange={e => setCampo(k, e.target.value)}><option value="">Pendiente</option><option>Femenino</option><option>Masculino</option></select>
+              : k === "fecha_nacimiento"
+                ? <input style={{ ...inp, marginTop: 6, colorScheme: "dark" }} type="date" value={/^\d{4}-\d{2}-\d{2}$/.test(campos[k] || "") ? campos[k] : ""} onChange={e => setCampo(k, e.target.value)} />
+                : <input style={{ ...inp, marginTop: 6 }} value={campos[k] || ""} placeholder="Pendiente" onChange={e => setCampo(k, e.target.value)} />}
+          </label>
+        ))}
+        <label style={{ color: C.muted, fontSize: 13 }}>Edad (calculada)<input style={{ ...inp, marginTop: 6 }} value={edad ? edad + " años" : "Pendiente"} readOnly /></label>
+        <label style={{ color: C.muted, fontSize: 13 }}>Peso (lb)<input style={{ ...inp, marginTop: 6 }} inputMode="decimal" value={campos.peso_lb || ""} placeholder="Pendiente" onChange={e => setCampo("peso_lb", e.target.value)} /></label>
+        <label style={{ color: C.muted, fontSize: 13 }}>Peso (kg)<input style={{ ...inp, marginTop: 6 }} inputMode="decimal" value={campos.peso_kg || ""} placeholder="Pendiente" onChange={e => setCampo("peso_kg", e.target.value)} /></label>
+        <label style={{ color: C.muted, fontSize: 13 }}>Estatura (cm)<input style={{ ...inp, marginTop: 6 }} inputMode="decimal" value={campos.estatura_cm || ""} placeholder="Pendiente" onChange={e => setCampo("estatura_cm", e.target.value)} /></label>
+        <label style={{ color: C.muted, fontSize: 13 }}>Estatura (pies / pulgadas)
+          <span style={{ display: "flex", gap: 6, marginTop: 6 }}>
+            <input style={inp} inputMode="numeric" placeholder="pies" value={campos.estatura_pies || ""} onChange={e => setCampo("estatura_pies", e.target.value)} />
+            <input style={inp} inputMode="numeric" placeholder="pulg." value={campos.estatura_pulgadas || ""} onChange={e => setCampo("estatura_pulgadas", e.target.value)} />
+          </span></label>
+      </div>
+      <div style={{ display: "grid", gap: 10 }}>
+        <div style={{ color: C.text, fontWeight: 800 }}>Fotos para la historia</div>
+        <input style={inp} type="file" accept="image/*" multiple onChange={agregarFotos} />
+        {fotos.map((f, i) => (
+          <div key={i} style={{ display: "grid", gap: 8, background: C.bg, border: `1px solid ${C.border}`, borderRadius: 10, padding: 10 }}>
+            <img src={f.data} alt={f.nombre} style={{ maxWidth: "100%", borderRadius: 8 }} />
+            <input style={inp} placeholder="Descripción de la foto (editable)" value={f.descripcion} onChange={e => setFotos(prev => prev.map((x, j) => j === i ? { ...x, descripcion: e.target.value } : x))} />
+            <div style={{ display: "flex", gap: 8 }}>
+              <button style={btnGhost} onClick={() => dictarDescripcion(i)}>🎙 Dictar descripción</button>
+              <button style={btnGhost} onClick={() => setFotos(prev => prev.filter((_, j) => j !== i))}>Quitar foto</button>
+            </div>
+          </div>
+        ))}
+      </div>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+        <button style={{ ...btn, flex: 1, padding: 16 }} onClick={guardar} disabled={guardando}>{guardando ? "Guardando…" : "Guardar en historia"}</button>
+        <button style={btnGhost} onClick={() => { if (grabando) grabar(); setAbierto(false); }}>Descartar</button>
+      </div>
+    </div>
+  );
+}
 
 // ── Funciones restauradas (sin demo): ayudantes, videos y módulos ──
 async function askAlex(messages, system) {
@@ -496,6 +728,18 @@ function Panel({ user, onSignOut }) {
     const actualizado = { ...p, caso: histDraft };
     setPatients(prev => prev.map(x => x.id === p.id ? actualizado : x)); setSel(actualizado); setAviso("Historia clínica guardada.");
   }
+  async function guardarConsulta(p, bloque, campos) {
+    const cambios = { caso: (p.caso || "") + bloque };
+    if (campos.telefono?.trim()) cambios.telefono = campos.telefono.trim();
+    if (campos.email?.trim()) cambios.email = campos.email.trim();
+    if (campos.diagnostico?.trim()) cambios.condicion_principal = campos.diagnostico.trim();
+    const { error } = await rest.update("patients", p.id, cambios);
+    if (error) { setErr("No se pudo guardar la consulta: " + error); return false; }
+    const actualizado = { ...p, ...cambios };
+    setPatients(prev => prev.map(x => x.id === p.id ? actualizado : x)); setSel(actualizado);
+    setHistDraft(actualizado.caso); setAviso("Consulta guardada en la historia completa de " + p.nombre + ".");
+    return true;
+  }
   async function cambiarClave() {
     if (claveNueva.length < 8) { setErr("La contraseña debe tener al menos 8 caracteres."); return; }
     if (claveNueva !== claveNueva2) { setErr("Las contraseñas no coinciden."); return; }
@@ -637,6 +881,7 @@ function Panel({ user, onSignOut }) {
                     </div>
                   )}
                   <button style={btnGhost} onClick={() => { setSel(null); setEnvioId(null); setAcceso(""); }}>← Volver al menú</button>
+                  <GrabarConsulta p={p} onGuardar={(bloque, campos) => guardarConsulta(p, bloque, campos)} />
                   <div style={{ display: "grid", gap: 10, background: C.panel2, border: `1px solid ${C.border}`, borderRadius: 12, padding: 14 }}>
                     <div style={{ color: C.text, fontWeight: 800, fontSize: 16 }}>Historia clínica completa{p.caso ? ` (${p.caso.length.toLocaleString("es")} caracteres)` : ""}</div>
                     {p.caso ? <div style={{ color: C.text, fontSize: 14, lineHeight: 1.65, whiteSpace: "pre-wrap", overflowWrap: "anywhere", wordBreak: "break-word", maxHeight: "72vh", overflowY: "auto", overflowX: "hidden", background: C.bg, border: `1px solid ${C.border}`, borderRadius: 10, padding: 14, WebkitOverflowScrolling: "touch" }}>{p.caso}</div> : <div style={{ color: C.muted, fontSize: 14 }}>Sin historia registrada todavía. Escríbela abajo y guarda.</div>}
